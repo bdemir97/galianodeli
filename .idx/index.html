@@ -8,8 +8,9 @@
 <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
 
-<!-- Google API -->
+<!-- Google APIs -->
 <script src="https://apis.google.com/js/api.js"></script>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 
 <body class="bg-light">
@@ -106,50 +107,57 @@
 
 <script>
 let SHEET_ID, API_KEY, CLIENT_ID;
+let tokenClient;
 let entries = [];
 let connected = false;
 
+/* ---------- CREDENTIALS ---------- */
 function saveCredentials() {
-  localStorage.setItem("sheetId", sheetId.value);
-  localStorage.setItem("apiKey", apiKey.value);
-  localStorage.setItem("clientId", clientId.value);
+  localStorage.setItem("sheetId", sheetId.value.trim());
+  localStorage.setItem("apiKey", apiKey.value.trim());
+  localStorage.setItem("clientId", clientId.value.trim());
 
   bootstrap.Modal.getInstance(document.getElementById("credentialsModal")).hide();
-  initClient();
+  initGoogle();
 }
 
-function initClient() {
+/* ---------- GOOGLE INIT ---------- */
+function initGoogle() {
   SHEET_ID = localStorage.getItem("sheetId");
   API_KEY = localStorage.getItem("apiKey");
   CLIENT_ID = localStorage.getItem("clientId");
 
   if (!SHEET_ID || !API_KEY || !CLIENT_ID) return;
 
-  gapi.load("client:auth2", async () => {
-    try {
-      await gapi.client.init({
-        apiKey: API_KEY,
-        clientId: CLIENT_ID,
-        discoveryDocs: ["https://sheets.googleapis.com/$discovery/rest?version=v4"],
-        scope: "https://www.googleapis.com/auth/spreadsheets"
-      });
+  gapi.load("client", async () => {
+    await gapi.client.init({
+      apiKey: API_KEY,
+      discoveryDocs: ["https://sheets.googleapis.com/$discovery/rest?version=v4"]
+    });
 
-      if (!gapi.auth2.getAuthInstance().isSignedIn.get()) {
-        await gapi.auth2.getAuthInstance().signIn();
+    tokenClient = google.accounts.oauth2.initTokenClient({
+      client_id: CLIENT_ID,
+      scope: "https://www.googleapis.com/auth/spreadsheets",
+      callback: (tokenResponse) => {
+        gapi.client.setToken(tokenResponse);
+        onConnected();
       }
+    });
 
-      connected = true;
-      document.getElementById("connectionAlert").classList.add("d-none");
-      amountInput.disabled = false;
-      submitBtn.disabled = false;
-
-      loadData();
-    } catch {
-      connected = false;
-    }
+    tokenClient.requestAccessToken();
   });
 }
 
+/* ---------- CONNECTED ---------- */
+function onConnected() {
+  connected = true;
+  connectionAlert.classList.add("d-none");
+  amountInput.disabled = false;
+  submitBtn.disabled = false;
+  loadData();
+}
+
+/* ---------- LOAD DATA ---------- */
 async function loadData() {
   const res = await gapi.client.sheets.spreadsheets.values.get({
     spreadsheetId: SHEET_ID,
@@ -164,9 +172,10 @@ async function loadData() {
   renderTransactions();
 }
 
+/* ---------- ADD AMOUNT ---------- */
 function addAmount() {
   const amount = parseFloat(amountInput.value);
-  if (!amount) return;
+  if (!amount || !connected) return;
 
   const now = new Date();
 
@@ -184,6 +193,7 @@ function addAmount() {
   });
 }
 
+/* ---------- RENDER ---------- */
 function renderTransactions() {
   const table = document.getElementById("transactionsTable");
   const totals = document.getElementById("totals");
@@ -201,7 +211,7 @@ function renderTransactions() {
   const sum = f => entries.filter(f).reduce((a,b)=>a+b.amount,0);
 
   totals.innerHTML = `
-    <div class="row g-2 text-center">
+    <div class="row text-center g-2">
       <div class="col">Today<br><strong>₺ ${sum(e=>e.datetime.toDateString()==now.toDateString()).toFixed(2)}</strong></div>
       <div class="col">Yesterday<br><strong>₺ ${sum(e=>new Date(now-86400000).toDateString()==e.datetime.toDateString()).toFixed(2)}</strong></div>
       <div class="col">Last 7 Days<br><strong>₺ ${sum(e=>(now-e.datetime)/86400000<=7).toFixed(2)}</strong></div>
@@ -209,11 +219,12 @@ function renderTransactions() {
     </div>`;
 }
 
+/* ---------- AUTO INIT ---------- */
 if (localStorage.getItem("sheetId")) {
   sheetId.value = localStorage.getItem("sheetId");
   apiKey.value = localStorage.getItem("apiKey");
   clientId.value = localStorage.getItem("clientId");
-  initClient();
+  initGoogle();
 }
 </script>
 
