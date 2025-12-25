@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Cash Tracker</title>
+
+<!-- Bootstrap -->
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+
+<!-- Google API -->
+<script src="https://apis.google.com/js/api.js"></script>
+</head>
+
+<body class="bg-light">
+
+<!-- NAVBAR -->
+<nav class="navbar navbar-light bg-white shadow-sm px-4">
+  <span class="navbar-brand fw-bold">💸 Cash Tracker</span>
+  <div>
+    <button class="btn btn-outline-secondary me-2" data-bs-toggle="modal" data-bs-target="#credentialsModal">
+      Credentials
+    </button>
+    <button class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#transactionsModal">
+      Transactions
+    </button>
+  </div>
+</nav>
+
+<!-- ALERT -->
+<div id="connectionAlert" class="alert alert-warning text-center m-3">
+  ⚠️ Please establish connection to Google Sheets
+</div>
+
+<!-- MAIN -->
+<div class="container text-center mt-5">
+  <h1 class="mb-4">Enter Amount (₺)</h1>
+
+  <div class="d-flex justify-content-center gap-3">
+    <input id="amountInput" type="number" step="0.01"
+      class="form-control form-control-lg text-end"
+      style="max-width: 220px" disabled>
+
+    <button id="submitBtn" class="btn btn-success btn-lg" disabled onclick="addAmount()">
+      Submit
+    </button>
+  </div>
+
+  <div id="status" class="mt-3 fw-semibold"></div>
+</div>
+
+<!-- CREDENTIALS MODAL -->
+<div class="modal fade" id="credentialsModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title">Google Sheets Credentials</h5>
+        <button class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="mb-3">
+          <label class="form-label">Sheet ID</label>
+          <input id="sheetId" class="form-control">
+        </div>
+        <div class="mb-3">
+          <label class="form-label">API Key</label>
+          <input id="apiKey" class="form-control">
+        </div>
+        <div class="mb-3">
+          <label class="form-label">Client ID</label>
+          <input id="clientId" class="form-control">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" onclick="saveCredentials()">Save & Connect</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- TRANSACTIONS MODAL -->
+<div class="modal fade" id="transactionsModal" tabindex="-1">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title">Transactions</h5>
+        <button class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+
+      <div class="modal-body">
+        <div id="totals" class="mb-4"></div>
+
+        <table class="table table-sm table-striped">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th class="text-end">Amount (₺)</th>
+            </tr>
+          </thead>
+          <tbody id="transactionsTable"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+let SHEET_ID, API_KEY, CLIENT_ID;
+let entries = [];
+let connected = false;
+
+function saveCredentials() {
+  localStorage.setItem("sheetId", sheetId.value);
+  localStorage.setItem("apiKey", apiKey.value);
+  localStorage.setItem("clientId", clientId.value);
+
+  bootstrap.Modal.getInstance(document.getElementById("credentialsModal")).hide();
+  initClient();
+}
+
+function initClient() {
+  SHEET_ID = localStorage.getItem("sheetId");
+  API_KEY = localStorage.getItem("apiKey");
+  CLIENT_ID = localStorage.getItem("clientId");
+
+  if (!SHEET_ID || !API_KEY || !CLIENT_ID) return;
+
+  gapi.load("client:auth2", async () => {
+    try {
+      await gapi.client.init({
+        apiKey: API_KEY,
+        clientId: CLIENT_ID,
+        discoveryDocs: ["https://sheets.googleapis.com/$discovery/rest?version=v4"],
+        scope: "https://www.googleapis.com/auth/spreadsheets"
+      });
+
+      if (!gapi.auth2.getAuthInstance().isSignedIn.get()) {
+        await gapi.auth2.getAuthInstance().signIn();
+      }
+
+      connected = true;
+      document.getElementById("connectionAlert").classList.add("d-none");
+      amountInput.disabled = false;
+      submitBtn.disabled = false;
+
+      loadData();
+    } catch {
+      connected = false;
+    }
+  });
+}
+
+async function loadData() {
+  const res = await gapi.client.sheets.spreadsheets.values.get({
+    spreadsheetId: SHEET_ID,
+    range: "Cash!A2:C"
+  });
+
+  entries = (res.result.values || []).map(r => ({
+    datetime: new Date(r[1]),
+    amount: parseFloat(r[2])
+  }));
+
+  renderTransactions();
+}
+
+function addAmount() {
+  const amount = parseFloat(amountInput.value);
+  if (!amount) return;
+
+  const now = new Date();
+
+  gapi.client.sheets.spreadsheets.values.append({
+    spreadsheetId: SHEET_ID,
+    range: "Cash!A:C",
+    valueInputOption: "USER_ENTERED",
+    resource: { values: [[Date.now(), now.toISOString(), amount]] }
+  }).then(() => {
+    status.innerText = "✅ Added successfully";
+    amountInput.value = "";
+    loadData();
+  }).catch(() => {
+    status.innerText = "❌ Error while saving";
+  });
+}
+
+function renderTransactions() {
+  const table = document.getElementById("transactionsTable");
+  const totals = document.getElementById("totals");
+  table.innerHTML = "";
+
+  entries.slice().reverse().forEach(e => {
+    table.innerHTML += `
+      <tr>
+        <td>${e.datetime.toLocaleString()}</td>
+        <td class="text-end">₺ ${e.amount.toFixed(2)}</td>
+      </tr>`;
+  });
+
+  const now = new Date();
+  const sum = f => entries.filter(f).reduce((a,b)=>a+b.amount,0);
+
+  totals.innerHTML = `
+    <div class="row g-2 text-center">
+      <div class="col">Today<br><strong>₺ ${sum(e=>e.datetime.toDateString()==now.toDateString()).toFixed(2)}</strong></div>
+      <div class="col">Yesterday<br><strong>₺ ${sum(e=>new Date(now-86400000).toDateString()==e.datetime.toDateString()).toFixed(2)}</strong></div>
+      <div class="col">Last 7 Days<br><strong>₺ ${sum(e=>(now-e.datetime)/86400000<=7).toFixed(2)}</strong></div>
+      <div class="col">This Month<br><strong>₺ ${sum(e=>e.datetime.getMonth()==now.getMonth()).toFixed(2)}</strong></div>
+    </div>`;
+}
+
+if (localStorage.getItem("sheetId")) {
+  sheetId.value = localStorage.getItem("sheetId");
+  apiKey.value = localStorage.getItem("apiKey");
+  clientId.value = localStorage.getItem("clientId");
+  initClient();
+}
+</script>
+
+</body>
+</html>
